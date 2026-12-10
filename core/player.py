@@ -5,12 +5,17 @@ import glob
 import os
 import random
 import re
+import shlex
 import shutil
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 import discord
 import yt_dlp
+from yt_dlp.networking import Request
+from yt_dlp.networking.exceptions import HTTPError, RequestError
+from yt_dlp.utils import parse_http_range
 
 from core import settings, spotify
 
@@ -70,6 +75,8 @@ SEARCH_OPTS = {
 # 串流輸入設定：斷線自動重連 + 加大輸入佇列，減少網路抖動造成的破音/爆音
 FFMPEG_BEFORE = ("-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 "
                  "-thread_queue_size 1024")
+_STREAM_HEADERS = {"accept", "accept-language", "origin", "referer", "sec-fetch-mode", "user-agent"}
+_BILIBILI_DOMAINS = ("bilibili.com", "bilibili.tv", "biliintl.com", "b23.tv")
 
 # 閒置自動離開：超過這麼多秒沒有播放音樂就離開語音頻道（可用環境變數覆寫）
 IDLE_LEAVE_SECONDS = int(os.environ.get("IDLE_LEAVE_SECONDS", "600"))
@@ -227,19 +234,77 @@ def search_youtube(query, n=5):
     return out
 
 
+def _is_bilibili_url(url):
+    host = urlsplit(url).hostname or ""
+    return any(host == domain or host.endswith(f".{domain}") for domain in _BILIBILI_DOMAINS)
+
+
+def _bilibili_stream_size(info, webpage_url):
+    if info.get("protocol") not in ("http", "https") or not _is_bilibili_url(webpage_url):
+        return None
+    if info.get("filesize"):
+        return info["filesize"]
+
+    # 有些 CDN 也會拒絕沒有結尾的 Range。先用 1 byte 取得完整檔案長度。
+    headers = dict(info.get("http_headers") or {})
+    headers.update({"Range": "bytes=0-0", "Accept-Encoding": "identity"})
+    request = Request(info["url"], headers=headers, extensions={"timeout": 5})
+    try:
+        with ytdl.urlopen(request) as response:
+            if response.status == 206:
+                return parse_http_range(response.headers.get("Content-Range"))[2]
+    except HTTPError as error:
+        error.close()
+    except RequestError:
+        pass
+    return None
+
+
+def download_audio(url, directory):
+    """把音訊下載到指定的暫存資料夾並回傳檔案路徑。"""
+    opts = dict(YTDL_OPTS, outtmpl=os.path.join(directory, "%(id)s.%(ext)s"))
+    if _is_bilibili_url(url):
+        # Bilibili 的部分 CDN 要求 Range，否則會拒絕整檔下載。
+        opts["http_chunk_size"] = 10 * 1024 * 1024
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=True)
+        if "entries" in info:
+            info = info["entries"][0]
+        return y.prepare_filename(info)
+
+
 class Track:
     """一首歌的資料。"""
 
     def __init__(self, source_url, title, webpage_url, duration, requester,
-                 uploader="", thumbnail=""):
+                 uploader="", thumbnail="", *, http_headers=None, stream_size=None):
         self.source_url = source_url      # 實際串流網址
         self.title = title
-        self.webpage_url = webpage_url     # YouTube 頁面網址
+        self.webpage_url = webpage_url     # 影片頁面網址
         self.duration = duration           # 秒
         self.requester = requester         # 點歌人 (discord.Member 或 None)
         self.uploader = uploader           # 上傳者 / 演出者
         self.thumbnail = thumbnail         # 縮圖網址
+        self.http_headers = http_headers or {}
+        self.stream_size = stream_size
         self.local_path = None             # 下載後的本機檔案路徑（給可靠 seek 用）
+
+    @property
+    def stream_before_options(self):
+        # Bilibili 等 CDN 需要 yt-dlp 提供的 Referer 與瀏覽器請求標頭。
+        options = FFMPEG_BEFORE
+        if self.stream_size:
+            options += f" -end_offset {self.stream_size}"
+        headers = "".join(
+            f"{name}: {value}\r\n"
+            for name, value in self.http_headers.items()
+            if name.lower() in _STREAM_HEADERS
+            and isinstance(value, str)
+            and not any(c in value for c in "\r\n\0")
+        )
+        if headers:
+            options += f" -headers {shlex.quote(headers)}"
+        return options
 
     @property
     def requester_name(self):
@@ -272,17 +337,20 @@ class Track:
             data = ytdl.extract_info(target, download=False)
             if "entries" in data:        # 搜尋結果取第一個
                 data = data["entries"][0]
-            return data
+            webpage_url = data.get("webpage_url") or query
+            return data, webpage_url, _bilibili_stream_size(data, webpage_url)
 
-        data = await loop.run_in_executor(None, _extract)
+        data, webpage_url, stream_size = await loop.run_in_executor(None, _extract)
         return cls(
             source_url=data["url"],
             title=data.get("title", "未知標題"),
-            webpage_url=data.get("webpage_url", query),
+            webpage_url=webpage_url,
             duration=data.get("duration"),
             requester=requester,
             uploader=data.get("uploader") or data.get("channel") or "",
             thumbnail=data.get("thumbnail", ""),
+            http_headers=data.get("http_headers"),
+            stream_size=stream_size,
         )
 
 
@@ -453,7 +521,7 @@ class GuildPlayer:
         if is_local and start > 0.5:        # 只有本機檔才用 -ss 跳轉
             parts.append(f"-ss {start:.2f}")
         if not is_local:                    # reconnect 旗標只對網路串流有意義
-            parts.append(FFMPEG_BEFORE)
+            parts.append(track.stream_before_options)
             start = 0.0                      # 串流不 seek
         before = " ".join(parts)
 
@@ -681,12 +749,7 @@ class GuildPlayer:
         """把整首音訊下載到暫存資料夾，回傳檔案路徑（在 executor 執行）。"""
         if not self._tmpdir:
             self._tmpdir = tempfile.mkdtemp(prefix="hbmusic_")
-        opts = dict(YTDL_OPTS, outtmpl=os.path.join(self._tmpdir, "%(id)s.%(ext)s"))
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(track.webpage_url, download=True)
-            if "entries" in info:
-                info = info["entries"][0]
-            return y.prepare_filename(info)
+        return download_audio(track.webpage_url, self._tmpdir)
 
     def _purge_downloads(self):
         if self._tmpdir and os.path.isdir(self._tmpdir):
