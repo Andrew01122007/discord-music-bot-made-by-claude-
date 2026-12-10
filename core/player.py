@@ -17,7 +17,7 @@ from yt_dlp.networking import Request
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import parse_http_range
 
-from core import settings, spotify
+from core import bilibili, settings, spotify
 
 
 def _find_ffmpeg():
@@ -251,6 +251,19 @@ def search_youtube(query, n=5):
 def _is_bilibili_url(url):
     host = urlsplit(url).hostname or ""
     return any(host == domain or host.endswith(f".{domain}") for domain in _BILIBILI_DOMAINS)
+
+
+def _related_urls(seed_url, history_urls):
+    if _is_bilibili_url(seed_url):
+        return bilibili.fetch_related(seed_url, history_urls)
+    video_id = _yt_id(seed_url)
+    if not video_id:
+        return []
+    exclude = {vid for url in history_urls if (vid := _yt_id(url))}
+    entry = fetch_related(video_id, exclude)
+    if entry:
+        return [entry.get("url") or f"https://www.youtube.com/watch?v={entry['id']}"]
+    return []
 
 
 def _bilibili_stream_size(info, webpage_url):
@@ -520,10 +533,8 @@ class GuildPlayer:
         if self._stopped or not self.tracks or self.index >= len(self.tracks):
             # 自動播放：佇列播完（非循環模式）且開著自動播放時，
             # 抓一首相關歌曲接上去，讓音樂不間斷。
-            if (self.autoplay and self.tracks and self.loop_mode == 0
-                    and self.voice and self.voice.is_connected()):
-                if await self._autoplay_fill():
-                    return   # 已加入新歌，迴圈重新進入即播放
+            if self._can_autoplay() and await self._autoplay_fill():
+                return   # 已加入新歌，迴圈重新進入即播放
             await self.update_panel()
             await self._next.wait()
             return
@@ -611,32 +622,40 @@ class GuildPlayer:
             self._stopped = True
             self.playing = False
 
+    def _can_autoplay(self):
+        return (self.autoplay and self.tracks and self.loop_mode == 0
+                and self.voice and self.voice.is_connected() and not self._next.is_set())
+
     async def _autoplay_fill(self):
         """佇列播完時抓一首相關歌曲加入並接續播放，成功回傳 True。"""
         seed = self.current or self.tracks[-1]
-        vid = _yt_id(seed.webpage_url)
-        if not vid:
-            return False
-        exclude = {_yt_id(t.webpage_url) for t in self.tracks}
-        exclude.discard(None)
+        history_urls = [track.webpage_url for track in self.tracks]
         try:
-            entry = await self.bot.loop.run_in_executor(
-                None, fetch_related, vid, exclude
+            urls = await self.bot.loop.run_in_executor(
+                None, _related_urls, seed.webpage_url, history_urls
             )
-            if not entry:
-                return False
-            url = entry.get("url") or f"https://www.youtube.com/watch?v={entry['id']}"
-            track = await Track.from_query(url, "自動播放", self.bot.loop)
         except Exception as e:
             print(f"[自動播放錯誤] {type(e).__name__}: {e}")
             return False
-        self.tracks.append(track)
-        self.index = len(self.tracks) - 1
-        self._trim_history(AUTOPLAY_MAX_TRACKS)
-        self._start_at = 0.0
-        self._stopped = False
-        print(f"[自動播放] 接續：{track.title}（播放清單 {len(self.tracks)} 首）")
-        return True
+
+        for url in urls:
+            if not self._can_autoplay():
+                break
+            try:
+                track = await Track.from_query(url, "自動播放", self.bot.loop)
+            except Exception as e:
+                print(f"[自動播放略過] {type(e).__name__}: {e}")
+                continue
+            if not self._can_autoplay():
+                break
+            self.tracks.append(track)
+            self.index = len(self.tracks) - 1
+            self._trim_history(AUTOPLAY_MAX_TRACKS)
+            self._start_at = 0.0
+            self._stopped = False
+            print(f"[自動播放] 接續：{track.title}（播放清單 {len(self.tracks)} 首）")
+            return True
+        return False
 
     def _trim_history(self, limit):
         """播放清單超過 limit 首時，從最前面（最早的歌）開始移除，
