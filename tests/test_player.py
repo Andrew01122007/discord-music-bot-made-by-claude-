@@ -1,9 +1,10 @@
 import asyncio
 import shlex
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from core.player import FFMPEG_BEFORE, Track, download_audio
+from core.player import FFMPEG_BEFORE, GuildPlayer, Track, download_audio
 
 
 class TrackTests(unittest.IsolatedAsyncioTestCase):
@@ -69,3 +70,64 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual("http_chunk_size" in opts, chunked)
                 ytdl.extract_info.assert_called_once_with(url, download=True)
                 ytdl.prepare_filename.assert_called_once_with(info)
+
+
+class AutoplayTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        loop = asyncio.get_running_loop()
+        bot = SimpleNamespace(loop=loop, wait_until_ready=asyncio.Event().wait)
+        guild = SimpleNamespace(voice_client=SimpleNamespace(is_connected=lambda: True))
+        self.player = GuildPlayer(bot, guild, None)
+        self.player.autoplay = True
+        self.addCleanup(self.player.cleanup)
+
+    async def test_bilibili_autoplay_skips_unplayable_recommendations(self):
+        seed_url = "https://www.bilibili.com/video/BV13x41117TL"
+        failed_url = "https://www.bilibili.com/video/BV1sx411r7pG"
+        next_url = "https://www.bilibili.com/video/BV1ys411a7Q8"
+        seed = Track("https://media.example/audio.m4a", "Seed", seed_url, 60, None)
+        next_track = Track("https://media.example/next.m4a", "Next", next_url, 60, "自動播放")
+        self.player.tracks.append(seed)
+        with (
+            patch("core.player.bilibili.fetch_related", return_value=[failed_url, next_url]) as related,
+            patch.object(Track, "from_query", side_effect=[ValueError("Unavailable"), next_track]) as resolve,
+        ):
+            await self.player._play_once()
+
+        related.assert_called_once_with(seed_url, [seed_url])
+        self.assertEqual([call.args[0] for call in resolve.await_args_list], [failed_url, next_url])
+        self.assertEqual(self.player.tracks, [seed, next_track])
+        self.assertIs(self.player.current, next_track)
+
+    async def test_youtube_autoplay_still_uses_mix(self):
+        seed_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        next_url = "https://www.youtube.com/watch?v=abcdefghijk"
+        self.player.tracks.append(Track("https://media.example/audio.m4a", "Seed", seed_url, 60, None))
+        next_track = Track("https://media.example/next.m4a", "Next", next_url, 60, "自動播放")
+        with (
+            patch("core.player.fetch_related", return_value={"id": "abcdefghijk"}) as mix,
+            patch.object(Track, "from_query", return_value=next_track) as resolve,
+        ):
+            await self.player._play_once()
+
+        mix.assert_called_once_with("dQw4w9WgXcQ", {"dQw4w9WgXcQ"})
+        resolve.assert_awaited_once_with(next_url, "自動播放", self.player.bot.loop)
+        self.assertIs(self.player.current, next_track)
+
+    async def test_autoplay_does_not_append_after_it_is_disabled(self):
+        seed_url = "https://www.bilibili.com/video/BV13x41117TL"
+        next_url = "https://www.bilibili.com/video/BV1ys411a7Q8"
+        seed = Track("https://media.example/audio.m4a", "Seed", seed_url, 60, None)
+        self.player.tracks.append(seed)
+
+        async def disable_autoplay(*args):
+            self.player.toggle_autoplay()
+            return Track("https://media.example/next.m4a", "Next", next_url, 60, "自動播放")
+
+        with (
+            patch("core.player.bilibili.fetch_related", return_value=[next_url]),
+            patch.object(Track, "from_query", side_effect=disable_autoplay),
+        ):
+            self.assertFalse(await self.player._autoplay_fill())
+
+        self.assertEqual(self.player.tracks, [seed])
