@@ -1,0 +1,22 @@
+# Local credentials and environment
+.env
+.env.*
+!.env.example
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Editor and build output
+.idea/
+.agents/
+.gradle/
+build/
+target/
+
+# Runtime data
+data/*.json
+data/*.json.bak

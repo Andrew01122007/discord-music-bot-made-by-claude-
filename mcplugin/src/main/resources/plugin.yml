@@ -1,0 +1,15 @@
+name: HarmonyMusic
+version: 1.0.0
+main: dev.harmony.mcmusic.MusicPlugin
+api-version: '26.1.2'
+description: 讓玩家用指令控制 Discord 音樂機器人播放 YouTube 音樂
+author: HarmonyBot
+commands:
+  music:
+    description: 控制 Discord 音樂機器人
+    usage: /music <play 歌名|skip|pause|np|queue|vol|loop|shuffle|autoplay|clear|bind|join>
+    aliases: [m, dj]
+permissions:
+  harmonymusic.use:
+    description: 允許使用 /music 指令
+    default: true

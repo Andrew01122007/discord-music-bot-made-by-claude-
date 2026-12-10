@@ -1,0 +1,9 @@
+# discord.py 2.7+ 的語音功能需要 PyNaCl 和 davey 兩個後端，
+# 用 [voice] extra 會自動帶入；單獨列出以防萬一。
+discord.py[voice]>=2.7.1
+# 2026.08.19 移除已會讓 YouTube 音源回傳 403 的 android_vr 預設用戶端；
+# 2026.11.27 起要求 2026.11.23。YouTube 變動頻繁，播放失敗時請先 pip install -U yt-dlp。
+yt-dlp>=2026.11.23
+PyNaCl>=1.5.0
+davey>=0.1.5
+# aiohttp 由 discord.py 帶入，網頁控制面板伺服器使用它，無須另外安裝。

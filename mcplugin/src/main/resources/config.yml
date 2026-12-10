@@ -1,0 +1,12 @@
+# HarmonyMusic 設定
+
+# Discord bot 的網頁 API 位址。
+# 要對應到 bot 的 WEB_HOST / WEB_PORT（預設 127.0.0.1:8080）。
+# 若 Minecraft 伺服器和 bot 不在同一台機器，把這裡改成 bot 機器的 IP，
+# 並且 bot 那邊要設定 WEB_HOST=0.0.0.0（注意：那會讓區網其他人也能控制）。
+api-base: "http://127.0.0.1:8080"
+
+# 要控制哪一個 Discord 伺服器（guild）。
+# 留空會自動使用 bot 目前第一個「正在語音播放」的伺服器，
+# 一般情況留空即可。多個伺服器同時在播時才需要填指定的 ID。
+guild-id: ""

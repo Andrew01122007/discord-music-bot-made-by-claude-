@@ -1,0 +1,21 @@
+{
+	"schemaVersion": 1,
+	"id": "harmonymusic",
+	"version": "${version}",
+	"name": "HarmonyMusic",
+	"description": "讓玩家用 /music 指令控制 Discord 音樂機器人播放 YouTube 音樂。",
+	"authors": ["HarmonyBot"],
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.harmony.mcmusic.HarmonyMusicMod"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.3",
+		"minecraft": "~26.1",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

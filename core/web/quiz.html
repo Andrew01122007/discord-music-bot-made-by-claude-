@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HarmonyBot 猜歌</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{ --accent:#5865F2; --glow:rgba(88,101,242,.45); --soft:rgba(88,101,242,.16); }
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;background:#161719;font-family:'Hanken Grotesk','Noto Sans TC',sans-serif;color:#f3f4f6;}
+button,input,select,textarea{font-family:inherit;}
+.mono{font-family:'JetBrains Mono',monospace;}
+a{color:var(--accent);text-decoration:none;}
+::-webkit-scrollbar{width:8px;} ::-webkit-scrollbar-thumb{background:#34363c;border-radius:9px;}
+
+.topbar{height:58px;display:flex;align-items:center;gap:16px;padding:0 20px;background:#1b1c1f;border-bottom:1px solid #27282c;}
+.brand{font-weight:700;font-size:15px;}
+.brand span{color:var(--accent);}
+select,input,textarea{background:#232427;border:1px solid #2c2e33;border-radius:9px;color:#f3f4f6;padding:8px 11px;font-size:13.5px;outline:none;}
+select:focus,input:focus,textarea:focus{border-color:var(--accent);}
+.wrap{max-width:860px;margin:0 auto;padding:22px 18px;}
+.tabs{display:flex;gap:6px;margin-bottom:18px;}
+.tab{padding:9px 18px;border:none;background:#232427;color:#9499a1;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;}
+.tab.active{background:var(--accent);color:#fff;}
+.card{background:#1b1c1f;border:1px solid #27282c;border-radius:16px;padding:22px;margin-bottom:16px;}
+.btn{padding:9px 16px;border:none;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;}
+.btn.ghost{background:#232427;color:#c7cad0;border:1px solid #34363c;font-weight:600;}
+.btn.danger{background:#3a2426;color:#f2575b;}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+.muted{color:#8b8f98;font-size:12.5px;}
+.hidden{display:none !important;}
+
+/* 遊戲 */
+.phase-badge{display:inline-block;padding:4px 12px;border-radius:99px;font-size:12.5px;font-weight:700;}
+.big-status{font-size:26px;font-weight:800;margin:10px 0;}
+.timer{font-size:48px;font-weight:800;text-align:center;color:var(--accent);}
+.answer{font-size:22px;font-weight:800;text-align:center;margin:8px 0;}
+.sb-row{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:#232427;margin-top:7px;}
+.sb-row .rank{width:28px;font-weight:800;}
+.sb-row .pts{margin-left:auto;font-weight:700;color:var(--accent);}
+.guess-row{display:flex;gap:8px;margin-top:14px;}
+.guess-row input{flex:1;}
+
+/* 管理 */
+.list-item{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#232427;border-radius:10px;margin-top:8px;}
+.list-item .nm{font-weight:600;}
+textarea{width:100%;min-height:130px;resize:vertical;line-height:1.5;}
+label{font-size:12.5px;color:#b6b9c0;display:block;margin:10px 0 4px;}
+h3{margin:0 0 6px;font-size:16px;}
+.banner{padding:11px 14px;border-radius:11px;font-size:13px;margin-bottom:16px;background:#3a2f1c;color:#f0b232;border:1px solid #5a4a26;}
+.mode-row{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;}
+@media (max-width:560px){ .topbar{gap:10px;padding:0 12px;} .wrap{padding:14px 10px;} .card{padding:16px;} }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">Harmony<span>Bot</span> · 猜歌</div>
+  <select id="guild"></select>
+  <div style="flex:1;"></div>
+  <a href="/">← 回音樂控制台</a>
+</div>
+
+<div class="wrap">
+  <div id="login-banner" class="banner hidden"></div>
+  <div class="tabs">
+    <button class="tab active" data-tab="play">🎮 遊戲</button>
+    <button class="tab" data-tab="admin">🛠 管理</button>
+  </div>
+
+  <!-- 遊戲 -->
+  <div id="tab-play">
+    <div class="card" id="play-card">
+      <div id="play-idle" class="muted">目前沒有進行中的猜歌。到「管理」分頁開始一場，或在 Discord 用 <b>/quiz start</b>。</div>
+      <div id="play-live" class="hidden">
+        <div class="row" style="justify-content:space-between;">
+          <span class="phase-badge" id="phase"></span>
+          <span class="mono muted" id="round"></span>
+        </div>
+        <div class="mode-row"><span class="muted" id="mode"></span><span class="muted" id="scoring"></span></div>
+        <div id="play-main" style="text-align:center;padding:14px 0;"></div>
+        <div class="guess-row">
+          <input id="guess" placeholder="輸入歌名（或歌手）搶答…（需先登入 Discord）" autocomplete="off">
+          <button class="btn" id="guess-send">搶答</button>
+        </div>
+        <div class="muted" id="guess-hint" style="margin-top:6px;"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>🏆 排行榜</h3>
+      <div id="scoreboard"><div class="muted">尚無分數。</div></div>
+    </div>
+  </div>
+
+  <!-- 管理 -->
+  <div id="tab-admin" class="hidden">
+    <div class="card">
+      <h3>開始 / 結束遊戲</h3>
+      <div class="muted" id="admin-status" style="margin-bottom:10px;"></div>
+      <label>選擇清單</label>
+      <select id="start-list"></select>
+      <div id="custom-wrap" class="hidden">
+        <label>自訂清單（每行：連結 | 歌名 | 歌手）</label>
+        <textarea id="start-text" placeholder="https://youtu.be/xxxx | 晴天 | 周杰倫"></textarea>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <div><label>題數</label><input id="start-rounds" type="number" value="10" min="1" max="50" style="width:90px;"></div>
+        <div><label>難度</label>
+          <select id="start-difficulty">
+            <option value="easy">簡單</option>
+            <option value="normal" selected>普通</option>
+            <option value="hard">困難</option>
+          </select></div>
+        <div><label>每題秒數</label><input id="start-seconds" type="number" min="10" max="120" placeholder="30" style="width:90px;"></div>
+        <div><label>只播片段（秒）</label><input id="start-clip" type="number" min="0" max="120" placeholder="完整" style="width:110px;"></div>
+        <div><label>歌手提示</label>
+          <select id="start-hint">
+            <option value="">依難度</option>
+            <option value="1">半場公布</option>
+            <option value="0">不提示</option>
+          </select></div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn" id="btn-start">開始遊戲</button>
+        <button class="btn danger" id="btn-stop">結束遊戲</button>
+      </div>
+      <div class="muted" style="margin-top:10px;line-height:1.7;">
+        難度預設：簡單＝40 秒、完整播放、有提示；普通＝30 秒、完整播放、有提示；困難＝25 秒、只播 10 秒、無提示。留空的欄位依難度。<br>
+        計分：答對歌名 3～10 分（越快越高）；歌手提示公布前猜中歌手 +2 分。<br>
+        ※ 需要機器人已在語音頻道（先用 <b>/play</b> 或 <b>/music join</b>）。</div>
+    </div>
+
+    <div class="card">
+      <h3>從播放清單匯入</h3>
+      <label>YouTube / YouTube Music 播放清單，或 Spotify 歌單／專輯連結</label>
+      <input id="imp-url" placeholder="https://music.youtube.com/playlist?list=... 或 https://open.spotify.com/playlist/...">
+      <div class="row" style="margin-top:6px;">
+        <div style="flex:1;min-width:170px;">
+          <label>儲存為清單名稱（留空＝先預覽不儲存）</label>
+          <input id="imp-name" placeholder="例如：華語流行" style="width:100%;">
+        </div>
+        <div><label>數量上限</label><input id="imp-limit" type="number" min="1" placeholder="全部" style="width:90px;"></div>
+      </div>
+      <div style="margin-top:12px;"><button class="btn" id="btn-import">匯入</button> <span class="muted" id="imp-msg"></span></div>
+      <div class="muted" style="margin-top:8px;">會自動把每首標題拆成「歌名 / 歌手」，並填到下方「儲存清單」可再微調。</div>
+    </div>
+
+    <div class="card">
+      <h3>儲存清單</h3>
+      <label>清單名稱</label>
+      <input id="save-name" placeholder="例如：華語流行">
+      <label>內容（JSON 或每行：連結 | 歌名 | 歌手）</label>
+      <textarea id="save-text" placeholder="https://youtu.be/xxxx | 晴天 | 周杰倫&#10;https://youtu.be/yyyy | 小幸運 | 田馥甄"></textarea>
+      <div style="margin-top:10px;"><button class="btn" id="btn-save">儲存清單</button> <span class="muted" id="save-msg"></span></div>
+    </div>
+
+    <div class="card">
+      <h3>已儲存的清單</h3>
+      <div id="lists"></div>
+    </div>
+  </div>
+</div>
+<script src="/hub.js"></script>
+<script src="/activity.js"></script>
+<script src="/quiz.js"></script>
+</body>
+</html>

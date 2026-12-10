@@ -1,0 +1,6 @@
+# 猜歌清單範例：每行「影片連結 | 歌名 | 歌手」（分隔符可用 | 或 Tab）
+# 以 # 開頭的行會被忽略。歌手欄可省略（但建議填，會當作半場提示）。
+https://www.youtube.com/watch?v=DYptg69Nzhc | 晴天 | 周杰倫
+https://www.youtube.com/watch?v=GtkBpb3CmDg | 小幸運 | 田馥甄
+https://www.youtube.com/watch?v=60ItHLz5WEA | Faded | Alan Walker
+https://www.youtube.com/watch?v=k2qgadSvNyU | Nightcall | Kavinsky
