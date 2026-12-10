@@ -1,0 +1,71 @@
+import asyncio
+import shlex
+import unittest
+from unittest.mock import Mock, patch
+
+from core.player import FFMPEG_BEFORE, Track, download_audio
+
+
+class TrackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_uses_public_headers_from_extractor(self):
+        url = "https://www.bilibili.com/video/BV123?p=2"
+        with patch("core.player.ytdl.extract_info", return_value={
+            "url": "https://media.example/audio.m4a",
+            "webpage_url": url,
+            "http_headers": {
+                "referer": url,
+                "User-Agent": "Example Browser's User Agent",
+                "Cookie": "private",
+                "Origin": "https://www.bilibili.com\r\nUnwanted-Header: injected",
+            },
+        }):
+            track = await Track.from_query(url, None, asyncio.get_running_loop())
+
+        self.assertEqual(shlex.split(track.stream_before_options), shlex.split(FFMPEG_BEFORE) + [
+            "-headers", f"referer: {url}\r\nUser-Agent: Example Browser's User Agent\r\n",
+        ])
+
+    def test_stream_without_headers_keeps_default_options(self):
+        track = Track("https://media.example/audio.m4a", "Song", "https://example.com", 60, None)
+        self.assertEqual(track.stream_before_options, FFMPEG_BEFORE)
+
+    async def test_bilibili_stream_uses_a_bounded_range(self):
+        url = "https://www.bilibili.com/video/BV123"
+        media = "https://media.example/audio.m4a"
+        headers = {"Referer": url}
+        info = {"url": media, "webpage_url": url, "protocol": "https", "http_headers": headers}
+        response = Mock(status=206, headers={"Content-Range": "bytes 0-0/12345"})
+        with (
+            patch("core.player.ytdl.extract_info", return_value=info),
+            patch("core.player.ytdl.urlopen") as urlopen,
+        ):
+            urlopen.return_value.__enter__.return_value = response
+            track = await Track.from_query(url, None, asyncio.get_running_loop())
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.url, media)
+        self.assertEqual(request.headers["Range"], "bytes=0-0")
+        self.assertEqual(request.headers["Referer"], url)
+        self.assertEqual(headers, {"Referer": url})
+        options = shlex.split(track.stream_before_options)
+        self.assertEqual(options[options.index("-end_offset") + 1], "12345")
+
+
+class DownloadTests(unittest.TestCase):
+    def test_only_bilibili_downloads_enable_http_chunks(self):
+        for url, chunked in (
+            ("https://www.bilibili.com/video/BV123?p=2", True),
+            ("https://b23.tv/abc", True),
+            ("https://www.youtube.com/watch?v=example", False),
+            ("https://example.com/?url=https://www.bilibili.com", False),
+        ):
+            with self.subTest(url=url), patch("core.player.yt_dlp.YoutubeDL") as factory:
+                ytdl = factory.return_value.__enter__.return_value
+                ytdl.extract_info.return_value = info = {"id": "song", "ext": "m4a"}
+                ytdl.prepare_filename.return_value = "song.m4a"
+
+                self.assertEqual(download_audio(url, "cache"), "song.m4a")
+                opts = factory.call_args.args[0]
+                self.assertEqual("http_chunk_size" in opts, chunked)
+                ytdl.extract_info.assert_called_once_with(url, download=True)
+                ytdl.prepare_filename.assert_called_once_with(info)

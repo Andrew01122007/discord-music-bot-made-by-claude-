@@ -17,7 +17,6 @@ import tempfile
 import time
 
 import discord
-import yt_dlp
 from discord import app_commands
 from discord.ext import commands
 
@@ -25,7 +24,7 @@ from core import quizgen, quizrules, quizstore
 from core.quizpanel import QuizControls, build_embed
 from core.quizrules import is_correct, norm as _norm  # noqa: F401（保留舊名稱給其他模組用）
 from core.player import (
-    Track, FFMPEG_EXECUTABLE, FFMPEG_BEFORE, FFMPEG_OPTIONS, YTDL_OPTS,
+    Track, FFMPEG_EXECUTABLE, FFMPEG_OPTIONS, download_audio,
 )
 
 
@@ -354,14 +353,18 @@ class QuizGame:
             await self._connect()
 
         try:
-            if await self._play_audio(track.source_url, FFMPEG_BEFORE, track.title, "串流"):
+            if await self._play_audio(
+                track.source_url, track.stream_before_options, track.title, "串流"
+            ):
                 return True
         except Exception as e:
             print(f"[猜歌串流播放失敗] {track.webpage_url}: {type(e).__name__}: {e}")
 
         try:
             fresh = await Track.from_query(track.webpage_url or track.source_url, None, self.bot.loop)
-            if await self._play_audio(fresh.source_url, FFMPEG_BEFORE, fresh.title, "重新抓取串流"):
+            if await self._play_audio(
+                fresh.source_url, fresh.stream_before_options, fresh.title, "重新抓取串流"
+            ):
                 return True
         except Exception as e:
             print(f"[猜歌重抓串流失敗] {track.webpage_url}: {type(e).__name__}: {e}")
@@ -432,12 +435,7 @@ class QuizGame:
     def _download_round_audio(self, url):
         tmpdir = tempfile.mkdtemp(prefix="hbquiz_")
         self._round_tmpdir = tmpdir
-        opts = dict(YTDL_OPTS, outtmpl=os.path.join(tmpdir, "%(id)s.%(ext)s"))
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(url, download=True)
-            if "entries" in info:
-                info = info["entries"][0]
-            return y.prepare_filename(info)
+        return download_audio(url, tmpdir)
 
     def _cleanup_round_audio(self):
         if self._round_tmpdir and os.path.isdir(self._round_tmpdir):
