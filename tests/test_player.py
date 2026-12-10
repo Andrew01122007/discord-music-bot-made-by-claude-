@@ -1,9 +1,10 @@
 import asyncio
 import shlex
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from core.player import FFMPEG_BEFORE, Track, download_audio
+from core.player import FFMPEG_BEFORE, GuildPlayer, Track, download_audio
 
 
 class TrackTests(unittest.IsolatedAsyncioTestCase):
@@ -29,6 +30,37 @@ class TrackTests(unittest.IsolatedAsyncioTestCase):
         track = Track("https://media.example/audio.m4a", "Song", "https://example.com", 60, None)
         self.assertEqual(track.stream_before_options, FFMPEG_BEFORE)
 
+    def test_source_name_uses_the_page_url(self):
+        for url, source in (
+            ("https://youtu.be/example", "YouTube"),
+            ("https://music.youtube.com/watch?v=example", "YouTube"),
+            ("https://www.bilibili.com/video/BV123", "Bilibili"),
+            ("https://b23.tv/example", "Bilibili"),
+            ("https://www.bilibili.tv/en/video/123", "Bilibili"),
+            ("https://on.soundcloud.com/example", "SoundCloud"),
+            ("https://artist.bandcamp.com/track/song", "Bandcamp"),
+            ("https://www.youtube.com.example.org/watch", "youtube.com.example.org"),
+            ("", "未知"),
+        ):
+            with self.subTest(url=url):
+                track = Track("https://media.example/audio.m4a", "Song", url, 60, None)
+                self.assertEqual(track.source_name, source)
+
+    async def test_spotify_lookup_uses_the_resolved_playback_source(self):
+        url = "https://open.spotify.com/track/0123456789abcdefghijkl"
+        info = {
+            "url": "https://googlevideo.example/audio.m4a",
+            "webpage_url": "https://www.youtube.com/watch?v=example",
+        }
+        with (
+            patch("core.player.spotify.fetch", return_value=("Song", [{"query": "Artist Song"}])),
+            patch("core.player.ytdl.extract_info", return_value={"entries": [info]}) as extract,
+        ):
+            track = await Track.from_query(url, None, asyncio.get_running_loop())
+
+        extract.assert_called_once_with("ytsearch1:Artist Song", download=False)
+        self.assertEqual(track.source_name, "YouTube")
+
     async def test_bilibili_stream_uses_a_bounded_range(self):
         url = "https://www.bilibili.com/video/BV123"
         media = "https://media.example/audio.m4a"
@@ -49,6 +81,24 @@ class TrackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(headers, {"Referer": url})
         options = shlex.split(track.stream_before_options)
         self.assertEqual(options[options.index("-end_offset") + 1], "12345")
+
+
+class PlayerEmbedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_source_field_follows_the_current_track(self):
+        bot = SimpleNamespace(loop=asyncio.get_running_loop(), wait_until_ready=asyncio.Event().wait)
+        player = GuildPlayer(bot, SimpleNamespace(voice_client=None), None)
+        self.addCleanup(player.cleanup)
+
+        self.assertFalse(player.make_embed().fields)
+        player.tracks = [
+            Track("https://media.example/audio.m4a", "First", "https://youtu.be/example", 60, None),
+            Track("https://media.example/audio.m4a", "Second", "https://b23.tv/example", 60, None),
+        ]
+        for index, source in enumerate(("YouTube", "Bilibili")):
+            with self.subTest(source=source):
+                player.index = index
+                fields = {field.name: field.value for field in player.make_embed().fields}
+                self.assertEqual(fields["來源"], source)
 
 
 class DownloadTests(unittest.TestCase):

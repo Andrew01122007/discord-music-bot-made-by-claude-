@@ -77,6 +77,20 @@ FFMPEG_BEFORE = ("-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 "
                  "-thread_queue_size 1024")
 _STREAM_HEADERS = {"accept", "accept-language", "origin", "referer", "sec-fetch-mode", "user-agent"}
 _BILIBILI_DOMAINS = ("bilibili.com", "bilibili.tv", "biliintl.com", "b23.tv")
+_SOURCE_NAMES = {
+    "youtube.com": "YouTube",
+    "youtu.be": "YouTube",
+    "youtube-nocookie.com": "YouTube",
+    **dict.fromkeys(_BILIBILI_DOMAINS, "Bilibili"),
+    "soundcloud.com": "SoundCloud",
+    "bandcamp.com": "Bandcamp",
+    "mixcloud.com": "Mixcloud",
+    "twitch.tv": "Twitch",
+    "vimeo.com": "Vimeo",
+    "dailymotion.com": "Dailymotion",
+    "dai.ly": "Dailymotion",
+    "tiktok.com": "TikTok",
+}
 
 # 閒置自動離開：超過這麼多秒沒有播放音樂就離開語音頻道（可用環境變數覆寫）
 IDLE_LEAVE_SECONDS = int(os.environ.get("IDLE_LEAVE_SECONDS", "600"))
@@ -305,6 +319,15 @@ class Track:
         if headers:
             options += f" -headers {shlex.quote(headers)}"
         return options
+
+    @property
+    def source_name(self):
+        """顯示實際播放的平台，其他網站顯示影片頁面的網域。"""
+        host = urlsplit(self.webpage_url or "").hostname or ""
+        for domain, name in _SOURCE_NAMES.items():
+            if host == domain or host.endswith(f".{domain}"):
+                return name
+        return host.removeprefix("www.") or "未知"
 
     @property
     def requester_name(self):
@@ -844,6 +867,7 @@ class GuildPlayer:
         )
         e.add_field(name="狀態", value=status, inline=True)
         e.add_field(name="長度", value=fmt_duration(cur.duration), inline=True)
+        e.add_field(name="來源", value=cur.source_name, inline=True)
         e.add_field(name="點歌", value=cur.requester_name, inline=True)
         e.add_field(name="循環", value=loop_label, inline=True)
         e.add_field(name="隨機", value="🔀 開" if self.shuffle else "❌ 關", inline=True)
